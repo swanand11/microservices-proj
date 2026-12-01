@@ -18,18 +18,18 @@ public class MarketDataClient {
     }
 
     public List<StockPrice> stockHistory(String symbol) {
-        StockHistory result = client.get().uri(uri -> uri.path("/api/market/stocks/{symbol}/history").queryParam("period", "1y").build(symbol))
+        StockHistory result = client.get().uri(uri -> uri.path("/api/market/stocks/{symbol}/history").queryParam("period", "5y").build(symbol))
                 .retrieve().body(StockHistory.class);
         if (result == null || result.records() == null || result.records().isEmpty()) {
             client.post().uri("/api/market/download/{symbol}", symbol)
-                    .body(java.util.Map.of("period", "1y", "refresh", false)).retrieve().toBodilessEntity();
-            result = client.get().uri(uri -> uri.path("/api/market/stocks/{symbol}/history").queryParam("period", "1y").build(symbol))
+                    .body(java.util.Map.of("period", "5y", "refresh", false)).retrieve().toBodilessEntity();
+            result = client.get().uri(uri -> uri.path("/api/market/stocks/{symbol}/history").queryParam("period", "5y").build(symbol))
                     .retrieve().body(StockHistory.class);
         }
         return result == null || result.records() == null ? List.of() : result.records();
     }
     public List<SeriesPoint> seriesHistory(String series) {
-        SeriesHistory result = client.get().uri("/api/market/series/{series}/history?period=1y", series)
+        SeriesHistory result = client.get().uri("/api/market/series/{series}/history?period=5y", series)
                 .retrieve().body(SeriesHistory.class);
         return result == null || result.records() == null ? List.of() : result.records();
     }
@@ -45,9 +45,15 @@ public class MarketDataClient {
         }
     }
 
+    public List<StockMeta> stockMetadata() {
+        var result = client.get().uri("/api/market/stocks").retrieve().body(new org.springframework.core.ParameterizedTypeReference<List<StockMeta>>() {});
+        return result == null ? List.of() : result;
+    }
+
     public record StockHistory(List<StockPrice> records) {}
     public record StockPrice(LocalDate date, Double close, @JsonProperty("adjusted_close") Double adjustedClose) {}
     public record SeriesHistory(List<SeriesPoint> records) {}
     public record SeriesPoint(LocalDate date, double value) {}
     public record RiskFree(double value) {}
+    public record StockMeta(String symbol, String company_name, String sector) {}
 }

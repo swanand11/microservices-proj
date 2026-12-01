@@ -6,9 +6,19 @@ from .csv_manager import load_history, save_history
 from .stock_master import Stock
 
 
-def fetch_ticker_history(yahoo_ticker: str, period: str = DEFAULT_PERIOD):
+def fetch_ticker_history(yahoo_ticker: str, period: str = DEFAULT_PERIOD, start: str | None = None, end: str | None = None):
     ticker = yf.Ticker(yahoo_ticker)
-    return ticker.history(period=period, interval=DEFAULT_INTERVAL, auto_adjust=False, actions=False, raise_errors=True)
+    failure = None
+    for attempt in range(3):
+        try:
+            if start is not None:
+                return ticker.history(start=start, end=end, interval=DEFAULT_INTERVAL, auto_adjust=False, actions=False, raise_errors=True, timeout=10)
+            return ticker.history(period=period, interval=DEFAULT_INTERVAL, auto_adjust=False, actions=False, raise_errors=True, timeout=10)
+        except Exception as exc:
+            failure = exc
+            if attempt < 2:
+                time.sleep(0.5 * (2 ** attempt))
+    raise failure
 
 
 def validate_ticker(stock: Stock) -> bool:

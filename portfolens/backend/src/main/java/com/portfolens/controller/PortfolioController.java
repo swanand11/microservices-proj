@@ -1,5 +1,6 @@
 package com.portfolens.controller;
 import com.portfolens.dto.*;
+import com.portfolens.entity.PortfolioTransaction;
 import com.portfolens.service.PortfolioService;
 import jakarta.validation.Valid;
 import java.util.List;
@@ -23,5 +24,6 @@ public class PortfolioController {
     @GetMapping("/stocks/{id}") public StockResponse stock(@PathVariable UUID id) { return service.getStock(id); }
     @GetMapping("/portfolios/{id}/holdings") public List<HoldingResponse> holdings(@PathVariable UUID id,Authentication a) { return service.listHoldings(id,a.getName()); }
     @GetMapping("/portfolios/{id}/transactions") public List<TransactionResponse> transactions(@PathVariable UUID id,Authentication a) { return service.listTransactions(id,a.getName()); }
+    @GetMapping("/portfolios/{id}/transactions/preview") public TransactionPreviewResponse preview(@PathVariable UUID id,Authentication a,@RequestParam UUID stockId,@RequestParam PortfolioTransaction.Type transactionType,@RequestParam @jakarta.validation.constraints.DecimalMin(value="0.00000001") java.math.BigDecimal quantity,@RequestParam @org.springframework.format.annotation.DateTimeFormat(iso=org.springframework.format.annotation.DateTimeFormat.ISO.DATE) java.time.LocalDate date) { return service.previewTransaction(id,a.getName(),stockId,transactionType,quantity,date); }
     @PostMapping("/portfolios/{id}/transactions") @ResponseStatus(HttpStatus.CREATED) public TransactionResponse record(@PathVariable UUID id,Authentication a,@RequestHeader("Idempotency-Key") String idempotencyKey,@Valid @RequestBody TransactionRequest r) { return service.recordTransaction(id,a.getName(),r,idempotencyKey); }
 }

@@ -6,6 +6,18 @@ import json
 import math
 from pathlib import Path
 import random
+from datetime import timedelta
+import os
+import sys
+import pandas as pd
+from app.csv_manager import save_synthetic_history
+from app.series_store import save_series
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+import pandas as pd
+from app.csv_manager import save_synthetic_history
+from app.series_store import save_series
 
 
 BASE_DIR = Path(__file__).resolve().parents[1]
@@ -20,14 +32,43 @@ STOCKS = {
 
 def read_sensex():
     path = HISTORY_DIR / "SENSEX.csv"
-    if not path.exists():
-        raise SystemExit("SENSEX.csv is required to generate aligned demo prices.")
+    generate = not path.exists()
+    if path.exists() and os.getenv("PORTFOLENS_DEMO_MODE", "false").lower() in {"1", "true", "yes", "on"}:
+        metadata_path = path.with_suffix(".metadata.json")
+        metadata = json.loads(metadata_path.read_text(encoding="utf-8")) if metadata_path.exists() else {}
+        generate = metadata.get("source") != SOURCE
+    if generate:
+        HISTORY_DIR.mkdir(parents=True, exist_ok=True)
+        today = date.today()
+        first = today - timedelta(days=365 * 5)
+        rng = random.Random(20261128)
+        close = 70_000.0
+        rows = []
+        current = first
+        while current <= today:
+            if current.weekday() < 5:
+                close *= 1.0 + max(-0.035, min(0.035, 0.00035 + rng.gauss(0.0002, 0.007)))
+                rows.append((current, close))
+            current += timedelta(days=1)
+        with path.open("w", newline="", encoding="utf-8") as output:
+            writer = csv.writer(output)
+            writer.writerow(["date", "open", "high", "low", "close", "adjusted_close", "volume"])
+            writer.writerows((day.isoformat(), value, value, value, value, value, 0) for day, value in rows)
+        path.with_suffix(".metadata.json").write_text(json.dumps({
+            "source": SOURCE,
+            "downloaded_at": datetime.now(timezone.utc).isoformat(),
+            "price_policy": "Generated deterministic benchmark; not actual market observations.",
+            "synthetic": True,
+        }, indent=2) + "\n", encoding="utf-8")
+        return rows
     with path.open(newline="", encoding="utf-8") as source:
         rows = [
             (date.fromisoformat(row["date"]), float(row["close"]))
             for row in csv.DictReader(source)
             if row.get("date") and row.get("close")
         ]
+    if len(rows) < 35:
+        raise SystemExit("At least 35 Sensex observations are required for a useful demo.")
     if len(rows) < 35:
         raise SystemExit("At least 35 Sensex observations are required for a useful demo.")
     return sorted(rows)
@@ -38,7 +79,7 @@ def write_stock(symbol, base_price, beta, daily_volatility, seed, benchmark):
     metadata_path = HISTORY_DIR / f"{symbol}.metadata.json"
     if path.exists():
         existing = json.loads(metadata_path.read_text(encoding="utf-8")) if metadata_path.exists() else {}
-        if existing.get("source") != SOURCE:
+        if existing.get("source") != SOURCE and os.getenv("PORTFOLENS_DEMO_MODE", "false").lower() not in {"1", "true", "yes", "on"}:
             raise SystemExit(f"Refusing to replace non-demo market history: {path}")
 
     rng = random.Random(seed)
@@ -69,12 +110,38 @@ def write_stock(symbol, base_price, beta, daily_volatility, seed, benchmark):
         "synthetic": True,
     }, indent=2) + "\n", encoding="utf-8")
     print(f"{symbol}: wrote {len(rows)} synthetic observations ({rows[0][0]} to {rows[-1][0]})")
+    return path, len(rows)
 
 
 def main():
     benchmark = read_sensex()
+    # Persist the synthetic benchmark in the same market-data store used by analytics.
+    sensex_path = HISTORY_DIR / "SENSEX.csv"
+    sensex_path.with_suffix(".metadata.json").write_text(json.dumps({
+        "source": SOURCE,
+        "downloaded_at": datetime.now(timezone.utc).isoformat(),
+        "price_policy": "Generated deterministic benchmark; not actual market observations.",
+        "synthetic": True,
+    }, indent=2) + "\n", encoding="utf-8")
+    save_synthetic_history("sensex", pd.DataFrame([
+        {"date": day, "open": value, "high": value, "low": value, "close": value,
+         "adjusted_close": value, "volume": 0}
+        for day, value in benchmark
+    ]), "Generated deterministic benchmark; not actual market observations.")
+    save_series("sensex", benchmark, SOURCE, date.today())
+    # A synthetic, stable annual risk-free rate keeps demo analytics independent
+    # of RBI availability. Stored as percent, consistent with RBI WSS values.
+    weekly_gsec = []
+    current = date.today() - timedelta(days=365 * 5)
+    while current <= date.today():
+        if current.weekday() == 4:
+            weekly_gsec.append((current, 6.5))
+        current += timedelta(days=1)
+    save_series("gsec10y", weekly_gsec, SOURCE, date.today())
     for symbol, (base_price, beta, volatility, seed) in STOCKS.items():
-        write_stock(symbol, base_price, beta, volatility, seed, benchmark)
+        path, _ = write_stock(symbol, base_price, beta, volatility, seed, benchmark)
+        stock_frame = pd.read_csv(path, parse_dates=["date"])
+        save_synthetic_history(symbol, stock_frame, "Generated deterministic demo series; not actual market observations.")
 
 
 if __name__ == "__main__":

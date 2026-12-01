@@ -26,7 +26,7 @@ public class PortfolioStepExecutor {
         try {
             return portfolio.post().uri("/api/portfolios/{id}/transactions", request.portfolioId())
                     .header("Authorization", bearerToken).header("Idempotency-Key", idempotencyKey).header("X-Correlation-ID", correlationId)
-                    .body(new TransactionBody(request.stockId(), request.transactionType().name(), request.quantity(), request.price(), request.transactionDate()))
+                    .body(new TransactionBody(request.stockId(), request.transactionType().name(), request.quantity(), request.transactionDate()))
                     .retrieve().body(JsonNode.class);
         } catch (RestClientResponseException ex) { throw classify(ex); }
         catch (ResourceAccessException ex) { throw new RemoteCallFailure("Transaction outcome is uncertain because the Portfolio service did not respond", true, true, ex); }
@@ -39,5 +39,5 @@ public class PortfolioStepExecutor {
         return new RemoteCallFailure("Portfolio service returned HTTP " + code, retryable, ambiguous, ex);
     }
     private record TransactionBody(UUID stockId, String transactionType, java.math.BigDecimal quantity,
-            java.math.BigDecimal price, java.time.Instant transactionDate) {}
+            java.time.Instant transactionDate) {}
 }

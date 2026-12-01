@@ -1,16 +1,13 @@
 """Seed a local demo account through the authenticated Spring API."""
 
-import csv
-from datetime import date, datetime, time, timezone
+from datetime import date, datetime, time, timedelta, timezone
 import json
 import os
-from pathlib import Path
 import time as sleep_time
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 
-ROOT = Path(__file__).resolve().parents[1]
 API_URL = os.getenv("PORTFOLENS_API_URL", "http://localhost:8000").rstrip("/")
 EMAIL = os.getenv("PORTFOLENS_DEMO_EMAIL", "demo@portfolens.test").strip().lower()
 PASSWORD = os.getenv("PORTFOLENS_DEMO_PASSWORD", "")
@@ -47,10 +44,9 @@ def login():
     return result["accessToken"]
 
 
-def stock_closes(symbol):
-    path = ROOT / "market-data-service" / "data" / "historical_prices" / f"{symbol}.csv"
-    with path.open(newline="", encoding="utf-8") as source:
-        return {date.fromisoformat(row["date"]): float(row["close"]) for row in csv.DictReader(source)}
+def stock_closes(symbol, token):
+    records = api("GET", f"/api/market/stocks/{symbol}/history?period=5y", token=token)
+    return {date.fromisoformat(row["trading_date"]): float(row["close"]) for row in records}
 
 
 def next_available_date(closes, requested):
@@ -58,12 +54,6 @@ def next_available_date(closes, requested):
 
 
 def main():
-    for symbol in ("INFY", "TCS", "HDFCBANK"):
-        path = ROOT / "market-data-service" / "data" / "historical_prices" / f"{symbol}.csv"
-        metadata_path = path.with_suffix(".metadata.json")
-        if not path.exists() or not metadata_path.exists():
-            raise SystemExit("Run market-data-service/scripts/seed_synthetic_demo.py before this script.")
-
     token = login()
     stocks = api("GET", "/api/stocks", token=token)
     stock_ids = {stock["symbol"]: stock["id"] for stock in stocks}
@@ -77,17 +67,18 @@ def main():
         }, token=token)
         print(f"Created demo portfolio: {portfolio['id']}")
 
+    today = date.today()
     requested = [
-        ("2025-12-01", "INFY", "BUY", 10),
-        ("2026-02-02", "TCS", "BUY", 5),
-        ("2026-05-04", "HDFCBANK", "BUY", 8),
-        ("2026-08-03", "INFY", "SELL", 3),
-        ("2026-10-05", "TCS", "BUY", 2),
-        ("2026-11-16", "INFY", "BUY", 2),
+        (today - timedelta(days=365), "INFY", "BUY", 10),
+        (today - timedelta(days=300), "TCS", "BUY", 5),
+        (today - timedelta(days=240), "HDFCBANK", "BUY", 8),
+        (today - timedelta(days=150), "INFY", "SELL", 3),
+        (today - timedelta(days=60), "TCS", "BUY", 2),
+        (today - timedelta(days=14), "INFY", "BUY", 2),
     ]
-    for index, (requested_day, symbol, action, quantity) in enumerate(requested, start=1):
-        closes = stock_closes(symbol)
-        trading_day = next_available_date(closes, date.fromisoformat(requested_day))
+    for index, (requested_day, symbol, action, quantity) in enumerate(sorted(requested), start=1):
+        closes = stock_closes(symbol, token)
+        trading_day = next_available_date(closes, requested_day)
         if trading_day is None:
             raise SystemExit(f"No demo price exists on or after {requested_day} for {symbol}.")
         timestamp = datetime.combine(trading_day, time(10, 0), timezone.utc).isoformat().replace("+00:00", "Z")
@@ -97,7 +88,7 @@ def main():
             "quantity": quantity,
             "price": round(closes[trading_day], 2),
             "transactionDate": timestamp,
-        }, token=token, headers={"Idempotency-Key": f"synthetic-demo-{symbol.lower()}-{action.lower()}-{index}"})
+        }, token=token, headers={"Idempotency-Key": f"synthetic-demo-{symbol.lower()}-{action.lower()}-{trading_day.isoformat()}-{index}"})
         print(f"Recorded {action} {quantity} {symbol} on {trading_day}")
 
     metrics = None

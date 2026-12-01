@@ -46,7 +46,7 @@ class SagaOrchestratorServiceTest {
         when(executor.recordTransaction(any(), any(), any(), any())).thenReturn(new ObjectMapper().readTree("{\"id\":\"txn-1\"}"));
         doNothing().when(journal).releaseLease(eq(workflowId), any());
         var request = new StockTransactionSagaRequest(UUID.randomUUID(), UUID.randomUUID(),
-                StockTransactionSagaRequest.TransactionType.BUY, BigDecimal.TEN, BigDecimal.ONE, null);
+                StockTransactionSagaRequest.TransactionType.BUY, BigDecimal.TEN, null);
 
         saga.startStockTransaction(request, "client-key", "Bearer caller-token", userId.toString());
 

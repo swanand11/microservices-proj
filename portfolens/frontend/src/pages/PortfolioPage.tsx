@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { api } from '../api/client'
 
@@ -6,12 +6,17 @@ type Portfolio = { id: string; name: string; description: string | null; created
 type Stock = { id: string; symbol: string; companyName: string; exchange: string; sector: string | null }
 type Holding = { id: string; stockId: string; symbol: string; companyName: string; quantity: number; averageBuyPrice: number }
 type Transaction = { id: string; symbol: string; companyName: string; transactionType: 'BUY' | 'SELL'; quantity: number; price: number; transactionDate: string }
+type PricePreview = { symbol: string; requestedDate: string; priceDate: string; referencePrice: number; estimatedValue: number; priceType: string; source: string }
+type LatestPrice = { trading_date: string }
 type Analytics = { status: string; observations: number; annualizedCovariance: number | null; beta: number | null; annualizedAlpha: number | null; annualizedSharpe: number | null; riskFreeAnnualRate: number | null; message: string | null; windowStart: string | null; windowEnd: string | null }
+type Workflow = { workflowId: string; status: string; resultPayload: { transactionId?: string } | null; steps: { lastError: string | null }[] }
 
 const money = (value: number) => `₹${value.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
 const errorMessage = (error: unknown, fallback: string) => {
   const message = (error as { response?: { data?: { message?: string } } })?.response?.data?.message
-  return message || fallback
+  if (message) return message
+  if (error instanceof Error && error.message) return error.message
+  return fallback
 }
 
 export function PortfolioPage() {
@@ -20,7 +25,7 @@ export function PortfolioPage() {
   const [portfolios, setPortfolios] = useState<Portfolio[]>([])
   const [portfoliosLoading, setPortfoliosLoading] = useState(true)
   const [stocks, setStocks] = useState<Stock[]>([])
-  const [stocksLoading, setStocksLoading] = useState(false)
+  const [stocksLoading, setStocksLoading] = useState(true)
   const [stocksError, setStocksError] = useState('')
   const [holdings, setHoldings] = useState<Holding[]>([])
   const [transactions, setTransactions] = useState<Transaction[]>([])
@@ -33,11 +38,13 @@ export function PortfolioPage() {
   const [editingPortfolio, setEditingPortfolio] = useState(false)
   const [editName, setEditName] = useState('')
   const [editDescription, setEditDescription] = useState('')
-  const [query, setQuery] = useState('')
   const [stockId, setStockId] = useState('')
   const [quantity, setQuantity] = useState('')
-  const [price, setPrice] = useState('')
-  const [transactionDate, setTransactionDate] = useState('')
+  const todayLocal = () => { const now = new Date(); return `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}-${String(now.getDate()).padStart(2,'0')}` }
+  const [transactionDate, setTransactionDate] = useState(todayLocal())
+  const [preview, setPreview] = useState<PricePreview | null>(null)
+  const [previewLoading, setPreviewLoading] = useState(false)
+  const [previewError, setPreviewError] = useState('')
   const [type, setType] = useState<'BUY' | 'SELL'>('BUY')
   const [busy, setBusy] = useState(false)
   const [updateBusy, setUpdateBusy] = useState(false)
@@ -45,14 +52,14 @@ export function PortfolioPage() {
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const detailsRequest = useRef(0)
+  const manualDateSelection = useRef(false)
+  const latestPriceDate = useRef('')
   const idempotency = useRef<{ fingerprint: string; key: string } | null>(null)
 
   const activePortfolio = portfolios.find(portfolio => portfolio.id === portfolioId)
-  const selectedHolding = useMemo(() => holdings.find(holding => holding.stockId === stockId), [holdings, stockId])
   const quantityNumber = Number(quantity)
-  const priceNumber = Number(price)
+  const priceNumber = preview?.referencePrice ?? 0
   const tradeTotal = quantityNumber > 0 && priceNumber > 0 ? quantityNumber * priceNumber : null
-  const sellExceedsHolding = type === 'SELL' && (!selectedHolding || quantityNumber > selectedHolding.quantity)
 
   const loadPortfolios = useCallback(async () => {
     setPortfoliosLoading(true)
@@ -116,16 +123,52 @@ export function PortfolioPage() {
 
   useEffect(() => {
     let current = true
+    setStocksLoading(true)
+    setStocksError('')
+    api.get<Stock[]>('/api/stocks')
+      .then(({ data }) => { if (current) setStocks(data) })
+      .catch(() => { if (current) setStocksError('The stock list is unavailable. Try refreshing the page.') })
+      .finally(() => { if (current) setStocksLoading(false) })
+    return () => { current = false }
+  }, [])
+
+  useEffect(() => {
+    const selectedStock = stocks.find(stock => stock.id === stockId)
+    if (!selectedStock) { latestPriceDate.current = ''; return }
+    let current = true
+    latestPriceDate.current = ''
+    api.get<LatestPrice>(`/api/market/stocks/${encodeURIComponent(selectedStock.symbol)}/latest`)
+      .then(({ data }) => {
+        if (!current || !data.trading_date) return
+        latestPriceDate.current = data.trading_date
+        if (!manualDateSelection.current) setTransactionDate(data.trading_date)
+      })
+      .catch((requestError: unknown) => {
+        if (current) setPreviewError(errorMessage(requestError, 'Could not find the latest available trading date. Choose a date manually.'))
+      })
+    return () => { current = false }
+  }, [stockId, stocks])
+
+  useEffect(() => {
+    setPreview(null); setPreviewError('')
+    if (!portfolioId || !stockId || !transactionDate || !Number.isFinite(quantityNumber) || quantityNumber <= 0) return
+    const controller = new AbortController()
     const timer = window.setTimeout(() => {
-      setStocksLoading(true)
-      setStocksError('')
-      api.get<Stock[]>('/api/stocks', { params: query.trim() ? { q: query.trim() } : undefined })
-        .then(({ data }) => { if (current) setStocks(data) })
-        .catch(() => { if (current) setStocksError('Stock search is unavailable. Try again in a moment.') })
-        .finally(() => { if (current) setStocksLoading(false) })
-    }, query ? 250 : 0)
-    return () => { current = false; window.clearTimeout(timer) }
-  }, [query])
+      setPreviewLoading(true)
+      api.get<PricePreview>(`/api/portfolios/${portfolioId}/transactions/preview`, { params: { stockId, transactionType: type, quantity: quantityNumber, date: transactionDate }, signal: controller.signal })
+        .then(({ data }) => { if (!controller.signal.aborted) setPreview(data) })
+      .catch((requestError: unknown) => {
+        if (controller.signal.aborted) return
+        const status = (requestError as { response?: { status?: number } })?.response?.status
+        const message = status === 503
+          ? 'Market data is temporarily unavailable. Retry shortly or choose another available trading date.'
+          : errorMessage(requestError, 'No closing price is available for this date. Choose another trading date.')
+        setPreviewError(message)
+      })
+        .finally(() => { if (!controller.signal.aborted) setPreviewLoading(false) })
+    }, 250)
+    return () => { window.clearTimeout(timer); controller.abort() }
+  }, [portfolioId, stockId, transactionDate, type, quantityNumber])
 
   async function createPortfolio(event: FormEvent) {
     event.preventDefault()
@@ -165,26 +208,32 @@ export function PortfolioPage() {
   async function record(event: FormEvent) {
     event.preventDefault()
     if (!portfolioId || !stockId) return
-    if (!Number.isFinite(quantityNumber) || quantityNumber <= 0 || !Number.isFinite(priceNumber) || priceNumber <= 0) {
-      setError('Enter a quantity and share price greater than zero.')
-      return
-    }
-    if (sellExceedsHolding) {
-      setError(selectedHolding ? `You can sell up to ${selectedHolding.quantity} shares of this stock.` : 'You do not currently hold this stock in this portfolio.')
+    if (!Number.isFinite(quantityNumber) || quantityNumber <= 0 || !preview || previewLoading) {
+      setError('Enter a valid quantity and wait for an available historical reference price.')
       return
     }
     setBusy(true); setError(''); setNotice('')
-    const body = { stockId, transactionType: type, quantity: quantityNumber, price: priceNumber, transactionDate: transactionDate ? new Date(transactionDate).toISOString() : undefined }
+    const body = { stockId, transactionType: type, quantity: quantityNumber, transactionDate: `${transactionDate}T12:00:00Z` }
     const fingerprint = JSON.stringify(body)
     if (!idempotency.current || idempotency.current.fingerprint !== fingerprint) idempotency.current = { fingerprint, key: crypto.randomUUID() }
     try {
-      const { data: saved } = await api.post<Transaction>(`/api/portfolios/${portfolioId}/transactions`, body, { headers: { 'Idempotency-Key': idempotency.current.key } })
+      let { data: workflow } = await api.post<Workflow>('/api/v1/sagas/stock-transactions', { portfolioId, ...body }, { headers: { 'Idempotency-Key': idempotency.current.key } })
+      for (let attempt = 0; workflow.status === 'RUNNING' && attempt < 12; attempt++) {
+        await new Promise(resolve => window.setTimeout(resolve, 1000))
+        const { data } = await api.get<Workflow>(`/api/v1/sagas/${workflow.workflowId}`)
+        workflow = data
+      }
+      if (workflow.status !== 'COMPLETED') {
+        const stepError = workflow.steps.find(step => step.lastError)?.lastError
+        throw new Error(stepError || `Transaction workflow is ${workflow.status.toLowerCase()}. Retry this request to resume safely.`)
+      }
+      const transactionId = workflow.resultPayload?.transactionId
+      await loadDetails()
+      const saved = transactions.find(transaction => transaction.id === transactionId) || (await api.get<Transaction[]>(`/api/portfolios/${portfolioId}/transactions`)).data.find(transaction => transaction.id === transactionId)
+      if (!saved) throw new Error('The transaction was recorded, but its confirmation is not yet visible. Refresh the transaction history.')
       idempotency.current = null
-      setQuantity(''); setPrice(''); setTransactionDate('')
-      setTransactions(current => [saved, ...current])
+      setQuantity(''); setPreview(null); manualDateSelection.current = false; setTransactionDate(latestPriceDate.current || todayLocal())
       setNotice(`${type === 'BUY' ? 'Buy' : 'Sell'} recorded for ${saved.symbol}.`)
-      try { await loadDetails() }
-      catch { setError('The transaction was recorded, but the portfolio view could not refresh. Retry loading the details.') }
     } catch (requestError) {
       setError(errorMessage(requestError, 'Could not confirm the transaction. Retry to safely check whether it was recorded.'))
     } finally { setBusy(false) }
@@ -222,13 +271,12 @@ export function PortfolioPage() {
           <div className="portfolio-panel"><div className="section-title"><div><h2>Record transaction</h2><p>BUY updates weighted average cost. SELL reduces quantity at the existing average cost.</p></div></div>
             <form className="transaction-form" onSubmit={record}>
               <label>Action<select value={type} onChange={event => { setType(event.target.value as 'BUY' | 'SELL'); setError('') }}><option value="BUY">Buy</option><option value="SELL">Sell</option></select></label>
-              <label>Find BSE stock<input value={query} onChange={event => { setQuery(event.target.value); setStockId(''); setStocks([]) }} placeholder="Search symbol or company" autoComplete="off" /></label>
-              <label>Stock<select required value={stockId} onChange={event => setStockId(event.target.value)} disabled={stocksLoading && stocks.length === 0}><option value="">{stocksLoading ? 'Loading stocks…' : 'Choose stock'}</option>{stocks.map(stock => <option key={stock.id} value={stock.id}>{stock.symbol} · {stock.companyName}</option>)}</select>{stocksError && <span className="field-hint" role="alert">{stocksError}</span>}</label>
-              <label>Quantity<input required min="0.00000001" step="any" type="number" inputMode="decimal" value={quantity} onChange={event => setQuantity(event.target.value)} max={type === 'SELL' && selectedHolding ? selectedHolding.quantity : undefined} aria-describedby={type === 'SELL' && selectedHolding ? 'sell-available' : undefined} />{type === 'SELL' && <span id="sell-available" className="field-hint">{selectedHolding ? `Available to sell: ${selectedHolding.quantity}` : 'No shares available to sell for this stock.'}</span>}</label>
-              <label>Price per share<input required min="0.0001" step="any" type="number" inputMode="decimal" value={price} onChange={event => setPrice(event.target.value)} /></label>
-              <label>Trade date and time <span className="field-hint">Leave blank to use now.</span><input type="datetime-local" value={transactionDate} onChange={event => setTransactionDate(event.target.value)} /></label>
-              <button className="primary-button" disabled={busy || !stockId || !quantity || !price || sellExceedsHolding}>{busy ? 'Saving…' : `Record ${type.toLowerCase()}`}</button>
-              {tradeTotal != null && <p className="trade-estimate">Estimated transaction value: <strong>{money(tradeTotal)}</strong></p>}
+              <label>Stock<select required value={stockId} onChange={event => { setStockId(event.target.value); setPreview(null); setPreviewError('') }} disabled={stocksLoading || stocks.length === 0}><option value="">{stocksLoading ? 'Loading stocks…' : 'Choose a BSE stock'}</option>{stocks.map(stock => <option key={stock.id} value={stock.id}>{stock.symbol} · {stock.companyName}</option>)}</select>{stocksError && <span className="field-hint" role="alert">{stocksError}</span>}</label>
+              <label>Quantity<input required min="0.00000001" step="any" type="number" inputMode="decimal" value={quantity} onChange={event => setQuantity(event.target.value)} />{type === 'SELL' && <span className="field-hint">Shares held on the selected date are checked against transaction history.</span>}</label>
+              <label>Transaction date<input required type="date" max={todayLocal()} value={transactionDate} onChange={event => { manualDateSelection.current = true; setTransactionDate(event.target.value) }} /><span className="field-hint">Defaults to the latest available price date for the selected stock.</span></label>
+              <div className="trade-preview" aria-live="polite"><span>Reference price · {preview?.source || 'historical market close'}</span>{previewLoading ? <strong><span className="spinner small"/> Fetching historical price…</strong> : preview ? <><strong>{money(preview.referencePrice)} per share</strong><small>Requested {preview.requestedDate} · Price date {preview.priceDate}</small><span>Estimated transaction value: <b>{money(preview.estimatedValue)}</b></span></> : previewError ? <span role="alert">{previewError}</span> : <span>Select a stock, quantity and historical trading date.</span>}</div>
+              <button className="primary-button" disabled={busy || previewLoading || !stockId || !quantity || !preview}>{busy ? 'Processing journaled transaction…' : `Confirm ${type.toLowerCase()}`}</button>
+              {tradeTotal != null && preview && <p className="trade-estimate">{type === 'SELL' ? 'Estimated proceeds' : 'Estimated transaction value'}: <strong>{money(tradeTotal)}</strong></p>}
             </form>
           </div>
           <div className="portfolio-panel"><div className="section-title"><div><h2>Risk &amp; performance</h2><p>BSE Sensex · daily returns · trailing 1 year · updates after trade events are processed</p></div></div>

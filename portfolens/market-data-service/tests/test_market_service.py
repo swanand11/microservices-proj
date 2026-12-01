@@ -61,3 +61,22 @@ def test_market_data_internal_key_blocks_direct_client_access(monkeypatch):
     assert client.get("/api/market/stocks", headers={"X-Internal-Service-Key": "wrong-key"}).status_code == 401
     assert client.get("/api/market/stocks", headers={"X-Internal-Service-Key": "internal-secret"}).status_code == 200
     assert client.get("/api/market/health").status_code == 200
+
+
+def test_historical_price_requires_exact_trading_date_and_returns_close(monkeypatch):
+    requested = date(2025, 1, 2)
+    frame = pd.DataFrame({"date": [requested], "close": [123.45]})
+    monkeypatch.setattr(routes, "load_history", lambda _: (frame.copy(), {"source": "Yahoo Finance", "downloaded_at": "2025-01-03T00:00:00+00:00"}))
+    response = client.get(f"/api/market/stocks/RELIANCE/historical-price?date={requested.isoformat()}")
+    assert response.status_code == 200
+    assert response.json()["price"] == 123.45
+    assert response.json()["price_date"] == requested.isoformat()
+
+
+def test_historical_price_does_not_roll_weekend_to_previous_close(monkeypatch):
+    requested = date(2025, 1, 4)
+    frame = pd.DataFrame({"date": [date(2025, 1, 3)], "close": [123.45]})
+    monkeypatch.setattr(routes, "load_history", lambda _: (frame.copy(), {"source": "Yahoo Finance"}))
+    monkeypatch.setattr(routes, "fetch_ticker_history", lambda *args, **kwargs: pd.DataFrame())
+    response = client.get(f"/api/market/stocks/RELIANCE/historical-price?date={requested.isoformat()}")
+    assert response.status_code == 404

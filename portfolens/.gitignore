@@ -13,6 +13,7 @@
 **/.env.*.local
 !.env.example
 .env.compose
+.run/
 
 # Populated Kubernetes credentials (keep only the placeholder template tracked)
 k8s/secrets.yaml

@@ -4,5 +4,6 @@ __pycache__/
 data/historical_prices/
 data/market_series/
 tests/
-scripts/
+scripts/__pycache__/
+scripts/*.pyc
 *.pyc

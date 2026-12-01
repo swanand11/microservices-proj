@@ -38,6 +38,16 @@ class HistoryOut(BaseModel):
     records: list[PriceRecord] = Field(default_factory=list)
 
 
+class HistoricalPriceOut(BaseModel):
+    symbol: str
+    requested_date: date
+    price_date: date
+    price: float
+    price_type: str = "close"
+    source: str
+    fetched_at: datetime
+
+
 class DownloadRequest(BaseModel):
     period: str = "1y"
     refresh: bool = False

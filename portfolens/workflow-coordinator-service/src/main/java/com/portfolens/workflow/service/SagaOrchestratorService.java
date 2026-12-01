@@ -40,7 +40,7 @@ public class SagaOrchestratorService {
     public WorkflowDtos.WorkflowView startStockTransaction(StockTransactionSagaRequest request,
             String idempotencyKey, String bearerToken, String ownerUserId) {
         Map<String, Object> transaction = Map.of("stockId", request.stockId(), "transactionType", request.transactionType().name(),
-                "quantity", request.quantity(), "price", request.price(), "transactionDate", request.transactionDate() == null ? "" : request.transactionDate().toString());
+                "quantity", request.quantity(), "transactionDate", request.transactionDate() == null ? "" : request.transactionDate().toString());
         Map<String, Object> payload = Map.of("ownerUserId", ownerUserId, "portfolioId", request.portfolioId().toString(), "transaction", transaction);
         SagaDefinition definition = stockDefinition.definition();
         var command = new CreateWorkflowRequest(definition.workflowType(), payload, definition.steps().stream()
@@ -172,7 +172,7 @@ public class SagaOrchestratorService {
         JsonNode tx = payload.path("transaction"); String date = tx.path("transactionDate").asText("");
         return new StockTransactionSagaRequest(UUID.fromString(payload.path("portfolioId").asText()), UUID.fromString(tx.path("stockId").asText()),
                 StockTransactionSagaRequest.TransactionType.valueOf(tx.path("transactionType").asText()), mapper.convertValue(tx.path("quantity"), java.math.BigDecimal.class),
-                mapper.convertValue(tx.path("price"), java.math.BigDecimal.class), date.isBlank() ? null : Instant.parse(date));
+                date.isBlank() ? null : Instant.parse(date));
     }
     private JsonNode parse(String value) {
         if (value == null) return mapper.createObjectNode();

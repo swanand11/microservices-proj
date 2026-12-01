@@ -34,6 +34,7 @@ class PortfolioTransactionOutboxTest {
     @Mock HoldingRepository holdings;
     @Mock PortfolioTransactionRepository transactions;
     @Mock OutboxEventRepository outbox;
+    @Mock MarketDataService marketData;
 
     @Test
     void persistsOneOutboxEventAndReturnsOriginalTransactionOnRetry() {
@@ -43,7 +44,7 @@ class PortfolioTransactionOutboxTest {
         UUID transactionId = UUID.randomUUID();
         String owner = ownerId.toString();
         String key = "request-123";
-        var request = new TransactionRequest(stockId, PortfolioTransaction.Type.BUY, BigDecimal.TEN, BigDecimal.valueOf(12), null);
+        var request = new TransactionRequest(stockId, PortfolioTransaction.Type.BUY, BigDecimal.TEN, null);
         Portfolio portfolio = org.mockito.Mockito.mock(Portfolio.class);
         User user = org.mockito.Mockito.mock(User.class);
         Stock stock = org.mockito.Mockito.mock(Stock.class);
@@ -65,11 +66,13 @@ class PortfolioTransactionOutboxTest {
         when(transaction.getTransactionType()).thenReturn(PortfolioTransaction.Type.BUY);
         when(transaction.getQuantity()).thenReturn(BigDecimal.TEN);
         when(transaction.getPrice()).thenReturn(BigDecimal.valueOf(12));
-        when(transaction.getTransactionDate()).thenReturn(java.time.Instant.parse("2025-01-01T00:00:00Z"));
+        when(transaction.getTransactionDate()).thenReturn(java.time.Instant.now());
         when(transaction.getCreatedAt()).thenReturn(java.time.Instant.parse("2025-01-01T00:00:01Z"));
 
+        when(marketData.historicalPrice(org.mockito.ArgumentMatchers.eq("RELIANCE"), any())).thenReturn(new com.portfolens.dto.MarketDtos.HistoricalPriceResponse("RELIANCE", java.time.LocalDate.now(), java.time.LocalDate.now(), BigDecimal.valueOf(12), "Close", "Yahoo Finance", java.time.Instant.now()));
+        when(transactions.findAllByPortfolioIdAndStockIdOrderByTransactionDateAscCreatedAtAsc(portfolioId, stockId)).thenReturn(java.util.List.of());
         var service = new PortfolioService(portfolios, users, stocks, holdings, transactions, outbox,
-                new ObjectMapper().findAndRegisterModules());
+                new ObjectMapper().findAndRegisterModules(), marketData);
         var first = service.recordTransaction(portfolioId, owner, request, key);
         var retry = service.recordTransaction(portfolioId, owner, request, key);
 

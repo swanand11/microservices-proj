@@ -2,7 +2,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 import json
 import pandas as pd
-from .config import HISTORY_DIR
+from .config import DEMO_MODE, HISTORY_DIR
 
 PRICE_COLUMNS = ["date", "open", "high", "low", "close", "adjusted_close", "volume"]
 
@@ -48,6 +48,19 @@ def save_history(symbol: str, frame: pd.DataFrame, source: str = "Yahoo Finance"
         raise ValueError("Refusing to replace history with an empty download")
     HISTORY_DIR.mkdir(parents=True, exist_ok=True)
     path = history_path(symbol)
+    metadata_path = path.with_suffix(".metadata.json")
+    existing_is_synthetic = False
+    if metadata_path.exists():
+        try:
+            existing_is_synthetic = json.loads(metadata_path.read_text(encoding="utf-8")).get("source") == "Synthetic demo data"
+        except (OSError, json.JSONDecodeError):
+            pass
+    if path.exists() and not existing_is_synthetic:
+        try:
+            existing = clean_history(pd.read_csv(path, parse_dates=["date"]))
+            cleaned = clean_history(pd.concat([existing, cleaned], ignore_index=True))
+        except (OSError, ValueError, pd.errors.ParserError):
+            pass
     temp = path.with_suffix(".csv.tmp")
     cleaned.to_csv(temp, index=False, date_format="%Y-%m-%d", float_format="%.8f")
     temp.replace(path)
@@ -62,7 +75,39 @@ def save_history(symbol: str, frame: pd.DataFrame, source: str = "Yahoo Finance"
     return path, len(cleaned)
 
 
+def save_synthetic_history(symbol: str, frame: pd.DataFrame, price_policy: str) -> tuple[Path, int]:
+    """Replace the local demo CSV and persist labelled synthetic rows to the shared DB."""
+    cleaned = clean_history(frame)
+    if cleaned.empty:
+        raise ValueError("Refusing to save empty synthetic market history")
+    HISTORY_DIR.mkdir(parents=True, exist_ok=True)
+    path = history_path(symbol)
+    cleaned.to_csv(path, index=False, date_format="%Y-%m-%d", float_format="%.8f")
+    path.with_suffix(".metadata.json").write_text(json.dumps({
+        "source": "Synthetic demo data",
+        "downloaded_at": datetime.now(timezone.utc).isoformat(),
+        "price_policy": price_policy,
+        "synthetic": True,
+    }, indent=2) + "\n", encoding="utf-8")
+    try:
+        from .pg_store import save_history as save_postgres_history
+        save_postgres_history(symbol, cleaned, "Synthetic demo data")
+    except Exception:
+        # Local CSV remains usable when PostgreSQL is not configured.
+        pass
+    return path, len(cleaned)
+
+
 def load_history(symbol: str) -> tuple[pd.DataFrame, dict]:
+    path = history_path(symbol)
+    metadata_path = path.with_suffix(".metadata.json")
+    if DEMO_MODE and path.exists() and metadata_path.exists():
+        try:
+            metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+            if metadata.get("source") == "Synthetic demo data":
+                return pd.read_csv(path, parse_dates=["date"]), metadata
+        except (OSError, json.JSONDecodeError, pd.errors.ParserError):
+            pass
     try:
         from .pg_store import load_history as load_postgres_history
         database_result = load_postgres_history(symbol)
@@ -70,10 +115,8 @@ def load_history(symbol: str) -> tuple[pd.DataFrame, dict]:
             return database_result
     except Exception:
         pass
-    path = history_path(symbol)
     if not path.exists():
         return pd.DataFrame(columns=PRICE_COLUMNS), {}
     frame = pd.read_csv(path, parse_dates=["date"])
-    metadata_path = path.with_suffix(".metadata.json")
     metadata = json.loads(metadata_path.read_text(encoding="utf-8")) if metadata_path.exists() else {}
     return frame, metadata

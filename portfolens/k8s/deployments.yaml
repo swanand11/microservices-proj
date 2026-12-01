@@ -22,7 +22,7 @@ spec:
           env:
             - { name: SERVER_PORT, value: "8000" }
             - { name: RABBITMQ_PORT, value: "5672" }
-          startupProbe: { httpGet: { path: /actuator/health/liveness, port: http }, periodSeconds: 5, failureThreshold: 30 }
+          startupProbe: { httpGet: { path: /actuator/health/liveness, port: http }, periodSeconds: 10, timeoutSeconds: 3, failureThreshold: 36 }
           livenessProbe: { httpGet: { path: /actuator/health/liveness, port: http }, periodSeconds: 10, timeoutSeconds: 3, failureThreshold: 3 }
           readinessProbe: { httpGet: { path: /actuator/health/readiness, port: http }, periodSeconds: 5, timeoutSeconds: 3, failureThreshold: 3 }
           resources: { requests: { cpu: 200m, memory: 384Mi }, limits: { cpu: "1", memory: 768Mi } }
@@ -43,6 +43,15 @@ spec:
       serviceAccountName: portfolens-app
       terminationGracePeriodSeconds: 20
       securityContext: { runAsNonRoot: true, runAsUser: 10001, runAsGroup: 10001, seccompProfile: { type: RuntimeDefault } }
+      initContainers:
+        - name: seed-synthetic-market-history
+          image: portfolens-market-data:local
+          imagePullPolicy: IfNotPresent
+          command: ["python", "/app/scripts/seed_synthetic_demo.py"]
+          envFrom:
+            - configMapRef: { name: portfolens-config }
+          volumeMounts: [{ name: cache, mountPath: /data }]
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
       containers:
         - name: market-data
           image: portfolens-market-data:local
@@ -85,7 +94,7 @@ spec:
             - configMapRef: { name: portfolens-config }
             - secretRef: { name: portfolens-secrets }
           env: [{ name: ANALYTICS_SERVER_PORT, value: "8002" }]
-          startupProbe: { httpGet: { path: /actuator/health/liveness, port: http }, periodSeconds: 5, failureThreshold: 30 }
+          startupProbe: { httpGet: { path: /actuator/health/liveness, port: http }, periodSeconds: 10, timeoutSeconds: 3, failureThreshold: 36 }
           livenessProbe: { httpGet: { path: /actuator/health/liveness, port: http }, periodSeconds: 10, failureThreshold: 3 }
           readinessProbe: { httpGet: { path: /actuator/health/readiness, port: http }, periodSeconds: 5, failureThreshold: 3 }
           resources: { requests: { cpu: 200m, memory: 384Mi }, limits: { cpu: "1", memory: 768Mi } }
@@ -123,7 +132,7 @@ spec:
               valueFrom: { secretKeyRef: { name: portfolens-secrets, key: DB_USER } }
             - name: SPRING_FLYWAY_PASSWORD
               valueFrom: { secretKeyRef: { name: portfolens-secrets, key: DB_PASSWORD } }
-          startupProbe: { httpGet: { path: /actuator/health/liveness, port: http }, periodSeconds: 5, failureThreshold: 30 }
+          startupProbe: { httpGet: { path: /actuator/health/liveness, port: http }, periodSeconds: 10, timeoutSeconds: 3, failureThreshold: 36 }
           livenessProbe: { httpGet: { path: /actuator/health/liveness, port: http }, periodSeconds: 10, failureThreshold: 3 }
           readinessProbe: { httpGet: { path: /actuator/health/readiness, port: http }, periodSeconds: 5, failureThreshold: 3 }
           resources: { requests: { cpu: 200m, memory: 384Mi }, limits: { cpu: "1", memory: 768Mi } }

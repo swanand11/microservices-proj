@@ -8,6 +8,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends build-essential
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY --chown=10001:10001 app ./app
+COPY --chown=10001:10001 scripts ./scripts
 COPY --chown=10001:10001 data/stocks.csv ./data/stocks.csv
 ENV PORTFOLENS_STOCKS_FILE=/app/data/stocks.csv
 RUN mkdir -p /data/historical_prices /data/market_series && chown -R 10001:10001 /data

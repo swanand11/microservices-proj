@@ -1,119 +1,83 @@
-# PortfoLens demo runbook
+# PortfoLens demo
 
-Start the full app with Docker Compose, or build and run it in Minikube. Both options start the frontend, API gateway, market-data service, Analytics, Workflow Coordinator, and the services they need.
+## Start the application
 
-## Before the demo
-
-You need Docker with Compose v2 and a Supabase PostgreSQL database. The app stores its account and portfolio data there; the database is not started by these instructions. Use a development database and keep its credentials private.
-
-From this directory, create the local Compose settings without overwriting an existing file:
+From `portfolens/`, start the complete local application with the existing `start.sh` setup. It starts the services and local RabbitMQ as needed; PostgreSQL must already be configured in the service environment files:
 
 ```sh
-test -f .env.compose || cp .env.compose.example .env.compose
+./start.sh
+./start.sh status
 ```
 
-Edit `.env.compose` and set `DATABASE_URL`, `DB_USER`, `DB_PASSWORD`, `JWT_SECRET`, `MARKET_DATA_SERVICE_KEY`, and `ANALYTICS_SERVICE_KEY`. Use the Supabase JDBC URL with `sslmode=require`. Generate a JWT key and separate internal service keys with:
+With demo mode enabled, startup generates and loads five years of deterministic synthetic INFY, TCS, HDFCBANK, Sensex, and G-Sec history. The generated values are labelled synthetic and are for demonstration only. Open **http://localhost:5173**. Follow logs with `./start.sh logs`; stop the app with `./start.sh stop`.
+
+Create the demo account and backdated portfolio through the API routes:
 
 ```sh
-openssl rand -base64 32
+PORTFOLENS_API_URL=http://localhost:8000 ./scripts/populate-demo.sh
 ```
 
-The example uses frontend port `8081` and gateway port `8000`. Compose starts RabbitMQ for the application services.
+Open **http://localhost:5173** and sign in as **demo@portfolens.test** with password **test12345678**. The script registers the account if needed, creates/reuses a portfolio, and submits historical transactions through POST routes. It chooses dates about 9, 6, and 3 months back, and assigns random prices from 800 to 900. The API uses generated historical close prices for those demo transactions when present. Both market histories and transaction prices are synthetic and illustrative. Re-running uses idempotency keys for transactions.
 
-## Option A: Docker Compose
+Show Overview, Portfolios, holdings/transactions, Market explorer, Stock analysis, Risk analysis, MPT/optimization, and Insights. Demo prices are synthetic and illustrative. Stop the stack with `docker compose --env-file .env.compose down`.
 
-Start all containers in the background:
+## Kubernetes demo and resilience
 
-```sh
-docker compose --env-file .env.compose up -d --build
-```
-
-Wait for startup and inspect status:
-
-```sh
-docker compose --env-file .env.compose ps
-docker compose --env-file .env.compose logs --tail=100
-```
-
-Open **http://localhost:8081**. Register an account, sign in, create a portfolio, explore market history, record a buy or sell, then review portfolio analytics. Browser API calls use the frontend’s same-origin proxy; the browser does not need Kubernetes or container DNS names.
-
-Check the frontend, gateway, and coordinator:
-
-```sh
-curl -fsS http://localhost:8081/healthz
-curl -fsS http://localhost:8000/actuator/health/readiness
-curl -fsS http://localhost:8003/actuator/health/readiness
-```
-
-If a service fails to start, inspect its logs, for example `docker compose --env-file .env.compose logs --tail=200 workflow-coordinator`.
-
-Stop the app and keep its data volumes:
-
-```sh
-docker compose --env-file .env.compose down
-```
-
-## Option B: Kubernetes with Minikube
-
-You need Docker, `kubectl`, and Minikube. The Kubernetes manifests use locally built images and require a PostgreSQL database plus a RabbitMQ broker reachable from inside the cluster. Compose’s `rabbitmq` hostname is only valid inside the Compose network.
-
-Create the cluster and load the app images:
+The manifests in `k8s/` target Minikube, use locally built images, and expect a PostgreSQL database and RabbitMQ reachable from inside the cluster. Run every command below from the `portfolens/` repository directory (the directory containing `start.sh`, `deploy/`, and `k8s/`). The repository already includes a local `k8s/secrets.yaml`; keep its values private and edit it only if your DB, JWT, service-key, or cluster RabbitMQ settings need changes. Set up the cluster and images, then deploy:
 
 ```sh
 ./deploy/scripts/setup-minikube.sh
-```
-
-Prepare the Kubernetes Secret without replacing an existing one:
-
-```sh
-test -f k8s/secrets.yaml || cp k8s/secrets.example.yaml k8s/secrets.yaml
-```
-
-Edit `k8s/secrets.yaml` with your PostgreSQL connection and password, JWT and service keys, and cluster-reachable RabbitMQ host and credentials. Then apply it and deploy the manifests:
-
-```sh
+# Optional: edit your existing k8s/secrets.yaml if needed; do not replace it with the example.
 kubectl apply -f k8s/secrets.yaml
 ./deploy/scripts/deploy-k8s.sh
-```
-
-Wait for the frontend and gateway, then inspect all pods and service endpoints:
-
-```sh
-kubectl rollout status deployment/frontend -n portfolens --timeout=180s
-kubectl rollout status deployment/api-gateway -n portfolens --timeout=180s
 kubectl get pods,svc,endpoints -n portfolens
 ```
 
-Forward the frontend Service to an unused local port:
+If deployment commands report missing files, check `pwd` and `cd` to the repository directory first. If pods show `0/1 Running`, inspect the cause before retrying deployment:
+
+```sh
+kubectl get pods -n portfolens -o wide
+kubectl get events -n portfolens --sort-by=.lastTimestamp
+kubectl describe pods -n portfolens
+kubectl logs -n portfolens deployment/api-gateway --all-pods=true --all-containers=true --tail=100
+kubectl logs -n portfolens deployment/analytics-service --all-pods=true --all-containers=true --tail=100
+kubectl logs -n portfolens deployment/workflow-coordinator --all-pods=true --all-containers=true --tail=100
+```
+
+The Spring service containers are limited to 768 MiB each. If they repeatedly exit with code 137 while starting, lower JVM heap use and allow more startup time by reapplying the checked-in `JAVA_TOOL_OPTIONS` and startup probe settings in `k8s/configmap.yaml` and `k8s/deployments.yaml`, then run `./deploy/scripts/deploy-k8s.sh` again.
+
+The app's database is external to the cluster. The market-data deployment seeds synthetic history at startup. Forward the frontend service, keeping this terminal open:
 
 ```sh
 kubectl port-forward -n portfolens service/frontend 18080:8080
 ```
 
-Keep that terminal open and browse to **http://127.0.0.1:18080**. Use the same demo flow as Compose. The frontend proxies API requests to the internal `api-gateway` and `workflow-coordinator` Kubernetes Services. Only the frontend needs to be opened in the browser.
-
-In a second terminal, check frontend access and the gateway through the frontend proxy:
+In another terminal populate the demo through the frontend's API proxy and open **http://127.0.0.1:18080**:
 
 ```sh
+PORTFOLENS_API_URL=http://127.0.0.1:18080 ./scripts/populate-demo.sh
+```
+
+To demonstrate recovery from a gateway pod failure, first show the replica and endpoint state:
+
+```sh
+kubectl get deployment api-gateway -n portfolens
+kubectl get pods -n portfolens -l app=api-gateway -o wide
+kubectl get endpoints api-gateway -n portfolens
+```
+
+The gateway deployment and HPA have a minimum of two replicas. In a third terminal run the included failure demonstration:
+
+```sh
+./deploy/scripts/failure-demo.sh
+```
+
+It deletes one gateway pod and waits for its replacement to become ready. Show the before/after pod list and endpoint addresses, then refresh the demo page or request the frontend health endpoint while recovery completes:
+
+```sh
+kubectl get pods -n portfolens -l app=api-gateway -o wide
+kubectl get endpoints api-gateway -n portfolens
 curl -fsS http://127.0.0.1:18080/healthz
-curl -i -X POST http://127.0.0.1:18080/api/auth/login \
-  -H 'Content-Type: application/json' \
-  --data '{"email":"nobody@example.invalid","password":"invalid-password"}'
 ```
 
-The login check should return HTTP 401 for the deliberately invalid account; that confirms the request reached the API. The direct gateway Service is cluster-internal. If the frontend port-forward cannot bind, choose another unused local port, such as `18081:8080`, and update the URL accordingly.
-
-## If something is not ready
-
-For Compose, inspect the affected container with `docker compose --env-file .env.compose logs --tail=200 <service>`.
-
-For Kubernetes, inspect pod status, events, and logs:
-
-```sh
-kubectl get pods -n portfolens
-kubectl get endpoints -n portfolens
-kubectl get events -n portfolens --sort-by=.lastTimestamp
-kubectl logs deployment/workflow-coordinator -n portfolens --all-pods
-```
-
-An empty Service endpoint list means no ready pod currently matches that Service. Check the pod readiness and logs, then verify the database and (for Kubernetes) RabbitMQ settings.
+This demonstrates Kubernetes replica self-healing and Service routing to ready gateway pods. It does not simulate database or node failure. Check application status and events with `kubectl get pods -n portfolens` and `kubectl get events -n portfolens --sort-by=.lastTimestamp`.

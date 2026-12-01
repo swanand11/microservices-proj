@@ -91,8 +91,8 @@ def load_history(series_key: str):
             _ensure_table(connection)
             cursor = connection.execute("""
                 SELECT trading_date, open, high, low, close, adjusted_close, volume, source, fetched_at
-                FROM market_data_prices WHERE series_key = %s ORDER BY trading_date
-            """, (series_key.upper(),))
+                FROM market_data_prices WHERE series_key = %s AND (source <> 'Synthetic demo data' OR %s) ORDER BY trading_date
+            """, (series_key.upper(), os.getenv("PORTFOLENS_DEMO_MODE", "false").lower() in {"1", "true", "yes", "on"}))
             rows = cursor.fetchall()
     finally:
         connection.close()
@@ -150,8 +150,8 @@ def load_series(series_key: str):
         with connection:
             cursor = connection.execute("""
                 SELECT observation_date, value, source, published_at, fetched_at
-                FROM market_data_series WHERE series_key = %s ORDER BY observation_date
-            """, (series_key.upper(),))
+                FROM market_data_series WHERE series_key = %s AND (source <> 'Synthetic demo data' OR %s) ORDER BY observation_date
+            """, (series_key.upper(), os.getenv("PORTFOLENS_DEMO_MODE", "false").lower() in {"1", "true", "yes", "on"}))
             rows = cursor.fetchall()
     finally:
         connection.close()

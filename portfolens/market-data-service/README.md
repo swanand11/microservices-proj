@@ -1,5 +1,7 @@
 # PortfoLens Market Data Service
 
+Transaction reference prices are the exact selected session's unadjusted Yahoo Finance `Close`. The API does not shift weekends or holidays to a prior session. Transaction preview and commit both obtain this value server-side; the browser cannot submit a price. Historical market endpoints return real provider observations only. Rows identified as `Synthetic demo data` are excluded and are never used as transaction prices. Historical caches merge new observations by date.
+
 Independent FastAPI service for daily historical BSE prices. It stores Yahoo Finance downloads as CSV and serves those records to Spring Boot. Data is historical, may be delayed, and is not a guaranteed real-time feed.
 
 ## Price policy

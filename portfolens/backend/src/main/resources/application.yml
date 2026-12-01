@@ -49,6 +49,7 @@ management:
     livenessstate:
       enabled: true
 app:
+  demo-mode: ${PORTFOLENS_DEMO_MODE:false}
   jwt:
     secret: ${JWT_SECRET:}
     expiration-ms: ${JWT_EXPIRATION_MS:900000}

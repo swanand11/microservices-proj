@@ -27,6 +27,8 @@ services:
       MARKET_DATA_DIR: /data
       PORTFOLENS_STOCKS_FILE: /app/data/stocks.csv
       SENSEX_YAHOO_TICKER: ${SENSEX_YAHOO_TICKER:-^BSESN}
+      PORTFOLENS_DEMO_MODE: ${PORTFOLENS_DEMO_MODE:-false}
+      MARKET_RISK_FREE_ANNUAL_RATE: ${MARKET_RISK_FREE_ANNUAL_RATE:-6.5}
     volumes: [market-data-cache:/data]
     networks: [app]
     healthcheck:

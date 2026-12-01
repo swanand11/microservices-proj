@@ -32,4 +32,15 @@ public class AnalyticsClient {
             throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "ANALYTICS_UNAVAILABLE", "Portfolio analytics are temporarily unavailable");
         }
     }
+
+    public java.util.Map<String,Object> analysis(UUID portfolioId,int years) {
+        if (serviceKey == null || serviceKey.isBlank()) throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE,"ANALYTICS_NOT_CONFIGURED","Analytics service credentials are not configured");
+        try {
+            return client.get().uri("/internal/analytics/portfolios/{id}/analysis?years={years}",portfolioId,years)
+                    .header("X-Internal-Service-Key",serviceKey)
+                    .retrieve().body(new org.springframework.core.ParameterizedTypeReference<java.util.Map<String,Object>>() {});
+        } catch (RestClientException failure) {
+            throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE,"ANALYTICS_UNAVAILABLE","Portfolio analysis is temporarily unavailable");
+        }
+    }
 }

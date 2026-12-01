@@ -2,6 +2,7 @@ package com.portfolens.analytics.controller;
 
 import com.portfolens.analytics.service.PortfolioAnalyticsService;
 import com.portfolens.analytics.service.PortfolioMetrics;
+import com.portfolens.analytics.service.PortfolioAnalysis;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.UUID;
@@ -31,5 +32,15 @@ public class InternalAnalyticsController {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Internal service authentication is required");
         }
         return analytics.calculate(id);
+    }
+
+    @GetMapping("/portfolios/{id}/analysis")
+    public PortfolioAnalysis analysis(@PathVariable UUID id, @RequestHeader(value = "X-Internal-Service-Key", required = false) String supplied,
+            @org.springframework.web.bind.annotation.RequestParam(defaultValue="5") int years) {
+        if (serviceKey == null || serviceKey.isBlank() || supplied == null
+                || !MessageDigest.isEqual(serviceKey.getBytes(StandardCharsets.UTF_8), supplied.getBytes(StandardCharsets.UTF_8))) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Internal service authentication is required");
+        }
+        return analytics.analyze(id,years==1||years==3||years==5?years:5);
     }
 }
