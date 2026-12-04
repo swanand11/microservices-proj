@@ -35,4 +35,19 @@ class PortfolioMetricsCalculatorTest {
         assertNull(result.beta());
         assertEquals(29, result.observations());
     }
+
+    @Test
+    void marksBetaUndefinedWhenBenchmarkReturnsHaveNoVariance() {
+        var returns = java.util.stream.IntStream.range(0, 30)
+                .mapToObj(index -> new DailyReturns(LocalDate.of(2025, 1, 1).plusDays(index),
+                        0.002 + index * 0.0001, 0.005))
+                .toList();
+
+        var result = calculator.calculate(UUID.randomUUID(), returns, 0.07);
+
+        assertEquals("UNDEFINED", result.status());
+        assertEquals(30, result.observations());
+        assertNull(result.beta());
+        assertTrue(result.message().contains("benchmark returns have no variance"));
+    }
 }

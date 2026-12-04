@@ -26,7 +26,7 @@ class WorkflowJournalPostgresIntegrationTest {
     @Container static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
 
     @DynamicPropertySource static void database(DynamicPropertyRegistry registry) {
-        registry.add("WORKFLOW_DATABASE_URL", () -> POSTGRES.getJdbcUrl() + "?sslmode=disable");
+        registry.add("WORKFLOW_DATABASE_URL", () -> POSTGRES.getJdbcUrl() + "&sslmode=disable");
         registry.add("DB_USER", POSTGRES::getUsername);
         registry.add("DB_PASSWORD", POSTGRES::getPassword);
         registry.add("spring.flyway.default-schema", () -> "workflow_it");
